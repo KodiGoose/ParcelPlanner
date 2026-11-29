@@ -10,22 +10,119 @@ class BingoChannelsRepository extends BaseRepository {
 		return this.registry.getFeatureModels('core');
 	}
 
+	async #cleanupUnusedChannels(guildId) {
+		return await this.destroy({
+			where: {
+				guild_id: guildId,
+				is_log: false,
+				is_play: false
+			}
+		});
+	}
+
+	async #cleanupUnusedChannel(channelId) {
+		return await this.destroy({
+			where: {
+				channel_id: channelId,
+				is_log: false,
+				is_play: false
+			}
+		});
+	}
+
 	async getGuildBingoChannels(guildId) {
-		return await this.findAll({
+		const rows = await this.findAll({
 			where: {
 				guild_id: guildId
 			},
 			limit: 500,
 			include: [{
-				model: this.coreModels.channels
+				model: this.coreModels.channels,
+				required: true
 			}],
-			order: [[this.coreModels.channels, 'position', 'ASC']]
+			order: [[this.coreModels.channels, 'name', 'ASC']],
+			raw: true,
+			nest: true
 		});
+
+		return rows.map(row => ({
+			id: row.channel_id,
+			name: row.channel?.name || 'Unknown!',
+			is_log: row.is_log,
+			is_play: row.is_play
+		}));
+	}
+
+	async getGuildLogChannel(guildId) {
+		const row = await this.findOne({
+			where: {
+				guild_id: guildId,
+				is_log: true
+			},
+			attributes: [
+				'channel_id',
+				'is_log',
+				'is_play'
+			],
+			include: [{
+				model: this.coreModels.channels,
+				attributes: ['name']
+				required: true
+			}],
+			order: [[this.coreModels.channels, 'name', 'ASC']],
+			raw: true,
+			nest: true
+		});
+
+		if (row !== null) {
+			return {
+				id: row.channel_id,
+				name: row.channel?.name || 'Unknown!',
+				is_log: row.is_log,
+				is_play: row.is_play
+			};
+		}
+		else {
+			return null;
+		}
+	}
+
+	async getGuildPlayChannels(guildId) {
+		const rows = await this.findAll({
+			where: {
+				guild_id: guildId,
+				is_play: true
+			},
+			attributes: [
+				'channel_id',
+				'is_log',
+				'is_play'
+			],
+			limit: 500,
+			include: [{
+				model: this.coreModels.channels,
+				attributes: ['name']
+				required: true
+			}],
+			order: [[this.coreModels.channels, 'name', 'ASC']],
+			raw: true,
+			nest: true
+		});
+
+		return rows.map(row => ({
+			id: row.channel_id,
+			name: row.channel?.name || 'Unknown!',
+			is_log: row.is_log,
+			is_play: row.is_play
+		}));
 	}
 
 	async setLogChannel(channelId, guildId) {
-		return sequelize.transaction(async (t) => {
-			const existingLogChannel = await this.findOne({
+		return this.model.sequelize.transaction(async (t) => {
+			const [ updatedCount ] = await this.update({
+				is_log: false
+			},
+			{
 				where: {
 					guild_id: guildId,
 					is_log: true
@@ -33,26 +130,16 @@ class BingoChannelsRepository extends BaseRepository {
 				transaction: t
 			});
 
-			if (existingLogChannel) {
-				if (existingLogChannel.channel_id === channelId) {
-					return [existingLogChannel, false];
-				}
+			const deletedCount = await this.destroy({
+				where: {
+					guild_id: guildId,
+					is_log: false,
+					is_play: false
+				},
+				transaction: t
+			});
 
-				existingLogChannel.is_log = false;
-
-				if (!existingLogChannel.is_play) {
-					await existingLogChannel.destroy({
-						transaction: t
-					});
-				}
-				else {
-					await existingLogChannel.save({
-						transaction: t
-					});
-				}
-			}
-
-			return await this.upsert({
+			const [ , was_created ] = await this.upsert({
 				channel_id: channelId,
 				guild_id: guildId,
 				is_log: true
@@ -60,114 +147,67 @@ class BingoChannelsRepository extends BaseRepository {
 			{
 				transaction: t
 			});
+
+			return [ Boolean(updatedCount), Boolean(deletedCount), was_created ];
 		});
 	}
 
 	async setPlayChannel(channelId, guildId) {
-		return sequelize.transaction(async (t) => {
-			return await this.upsert({
+		const [ , was_created ] = await this.upsert({
+			channel_id: channelId,
+			guild_id: guildId,
+			is_play: true
+		});
+
+		return was_created;
+	}
+
+	async removePlayChannel(channelId) {
+		const updatedCount = await this.update({
+			is_play: false
+		},
+		{
+			where: {
 				channel_id: channelId,
+				is_play: true
+			}
+		});
+
+		const deletedCount = await this.#cleanupUnusedChannel(guildId);
+
+		return [Boolean(updatedCount), Boolean(deletedCount)];
+	}
+
+	async removeGuildPlayChannels(guildId) {
+		const [ updatedCount ] = await this.update({
+			is_play: false
+		},
+		{
+			where: {
 				guild_id: guildId,
 				is_play: true
-			},
-			{
-				transaction: t
-			});
+			}
 		});
+
+		const deletedCount = await this.#cleanupUnusedChannels(guildId);
+
+		return [updatedCount, deletedCount];
 	}
 
-	// Returns 1 if a row is removed or changed, 0 if not.
-	async removePlayChannel(channelId) {
-		if (channelId) {
-			const existingLogChannel = await this.findOne({
-				where: {
-					channel_id: channelId,
-					is_log: true
-				}
-			});
-
-			if (existingLogChannel) {
-				existingLogChannel.is_play = false;
-
-				await existingLogChannel.save();
-
-				return 1;
-			}
-			else {
-				return await this.destroy({
-					where: {
-						channel_id: channelId
-					}
-				});
-			}
-		}
-		else {
-			return 0;
-		}
-	}
-
-	// Returns number of rows changed, 0 if none.
-	async removeGuildPlayChannels(guildId) {
-		if (guildId) {
-			const existingLogChannel = await this.findOne({
-				where: {
-					guild_id: guildId,
-					is_log: true,
-					is_play: true
-				}
-			});
-
-			let updatedRows = 0;
-
-			if (existingLogChannel) {
-				existingLogChannel.is_play = false;
-
-				await existingLogChannel.save();
-
-				updatedRows += 1;
-			}
-
-			const deletedRows = await this.destroy({
-				where: {
-					guild_id: guildId,
-					is_play: true,
-					is_log: false
-				}
-			});
-
-			return updatedRows + deletedRows;
-		}
-		else {
-			return 0;
-		}
-	}
-
-	// Returns number of rows changed, 0 if none.
 	async removeGuildLogChannel(guildId) {
-		return sequelize.transaction(async (t) => {
-			const existingLogChannel = await this.findOne({
-				where: {
-					guild_id: guildId,
-					is_log: true
-				},
-				transaction: t
-			});
-
-			if (existingLogChannel) {
-				existingLogChannel.is_log = false;
-
-				if (!existingLogChannel.is_play) {
-					return await existingLogChannel.destroy({
-						transaction: t
-					});
-				}
-				else {
-					return await existingLogChannel.save({
-						transaction: t
-					});
-				}
+		const [ updatedCount ] = await this.update({
+			is_log: false
+		},
+		{
+			where: {
+				guild_id: guildId,
+				is_log: true
 			}
 		});
+
+		const deletedCount = await this.#cleanupUnusedChannels(guildId);
+
+		return [Boolean(updatedCount), Boolean(deletedCount)];
 	}
 };
 

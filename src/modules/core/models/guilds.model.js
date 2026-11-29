@@ -5,11 +5,20 @@ module.exports = (sequelize) => {
 		guild_id: {
 			type: DataTypes.STRING,
 			primaryKey: true
+		},
+		name: {
+			type: DataTypes.STRING,
+			allowNull: false
 		}
 	});
 
 	Guilds.associate = (models) => {
 		Guilds.hasMany(models.channels, {
+			foreignKey: 'guild_id',
+			onDelete: 'CASCADE'
+		});
+
+		Guilds.hasMany(models.roles, {
 			foreignKey: 'guild_id',
 			onDelete: 'CASCADE'
 		});

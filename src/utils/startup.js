@@ -44,6 +44,15 @@ async function initializeBot(client) {
 	}
 
 	for (const moduleDirent of moduleDirentsMap.values()) {
+		// Modules without configs are handled by optional chaining.
+		const moduleConfig = loadModuleConfig(moduleDirent, registry);
+
+		// Useful for quickly rewriting code / debugging rather than changing registry state.
+		if (moduleConfig?.ignore === true) {
+			console.log(`[REGISTRY] Skipping ${moduleDirent.name} module due to config settings!`);
+			continue;
+		}
+
 		loadModuleModels(moduleDirent, registry, database);
 
 		// First part is redundant but kept for if node data storage is changed in future.
@@ -51,8 +60,6 @@ async function initializeBot(client) {
 			dependencyGraph.ensureNode(CORE_NAME);
 		}
 		else {
-			const moduleConfig = loadModuleConfig(moduleDirent, registry);
-
 			if (Array.isArray(moduleConfig?.dependencies)) {
 				const missingDependency = moduleConfig.dependencies.find(name => !(name in moduleDirentsMap));
 
@@ -87,8 +94,10 @@ async function initializeBot(client) {
 			THIS IS BACKWARDS!
 
 			New entries ot the database return undefined.
+
+			Note: It looks fine? I must have changed without removing comment?
 		*/
-		const moduleState = moduleStates.moduleName;
+		const moduleState = moduleStates?.moduleName;
 
 		if (typeof moduleState === 'boolean') {
 			registry.setModuleEnabledState(moduleName, moduleState);

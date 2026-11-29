@@ -1,3 +1,4 @@
 module.exports = {
-	dependencies: ['core']
+	dependencies: ['core'],
+	ignore: true
 };
