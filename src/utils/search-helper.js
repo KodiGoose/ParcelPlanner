@@ -137,7 +137,7 @@ function autoComplete(cachedEntries, rawInput) {
 	return [...exact, ...starts, ...includes].slice(0, MAX_DISPLAY);
 }
 
-module.exorts = {
+module.exports = {
 	cacheEntries,
 	autoComplete
 };
